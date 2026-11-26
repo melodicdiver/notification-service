@@ -2,12 +2,12 @@ name: Micalet Push Notifications (FCM Topics)
 
 on:
   schedule:
-    # Morning brief: 09:30 Europe/Madrid (fires at 07:30 & 08:30 UTC; --check-schedule picks the exact Madrid hour across CET/CEST)
-    - cron: '30 7,8 * * *'
-    # Weekend digest: Thursday 18:00 Europe/Madrid (fires at 16:00 & 17:00 UTC Thu; --check-schedule picks the exact Madrid hour)
-    - cron: '0 16,17 * * 4'
-    # Weather alerts: every 2 hours (quiet-hours aware & 12h deduplicated)
-    - cron: '15 */2 * * *'
+    # Morning brief: ~09:30 Europe/Madrid (off-peak :23 fires at 07:23 & 08:23 UTC; --check-schedule + daily dedup pick the exact Madrid window across CET/CEST)
+    - cron: '23 7,8 * * *'
+    # Weekend digest: Thursday ~18:00 Europe/Madrid (off-peak :07 fires at 16:07 & 17:07 UTC Thu; --check-schedule + daily dedup pick the exact Madrid window)
+    - cron: '7 16,17 * * 4'
+    # Weather alerts: every 2 hours at off-peak :17 (quiet-hours aware & 12h deduplicated)
+    - cron: '17 */2 * * *'
 
   workflow_dispatch:
     inputs:
@@ -45,7 +45,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Restore weather alert deduplication cache
+      - name: Restore push deduplication state cache
         uses: actions/cache@v4
         with:
           path: .push-alert-state.json
@@ -69,13 +69,13 @@ jobs:
             node scripts/push/send-push.mjs --mode=${{ inputs.mode }} $EXTRA_FLAGS --state-file=.push-alert-state.json
           else
             case "${{ github.event.schedule }}" in
-              "30 7,8 * * *")
-                node scripts/push/send-push.mjs --mode=morning_brief --check-schedule
+              "23 7,8 * * *")
+                node scripts/push/send-push.mjs --mode=morning_brief --check-schedule --state-file=.push-alert-state.json
                 ;;
-              "0 16,17 * * 4")
-                node scripts/push/send-push.mjs --mode=weekend --check-schedule
+              "7 16,17 * * 4")
+                node scripts/push/send-push.mjs --mode=weekend --check-schedule --state-file=.push-alert-state.json
                 ;;
-              "15 */2 * * *")
+              "17 */2 * * *")
                 node scripts/push/send-push.mjs --mode=weather_alerts --state-file=.push-alert-state.json
                 ;;
             esac
