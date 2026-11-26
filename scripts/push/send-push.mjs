@@ -160,7 +160,8 @@ async function sendTopicMessage({ projectId, accessToken, topic, title, body, da
       },
       apns: {
         headers: {
-          'apns-priority': highPriority ? '10' : '5',
+          'apns-push-type': 'alert',
+          'apns-priority': '10',
         },
         payload: {
           aps: {
