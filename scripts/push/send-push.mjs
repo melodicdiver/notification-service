@@ -17,8 +17,14 @@
  */
 
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import fs from 'node:fs';
+import https from 'node:https';
 import path from 'node:path';
+
+// GitHub Actions Ubuntu runners often have broken IPv6 routes that cause Node 20 undici
+// ConnectTimeoutError against endpoints advertising AAAA records (e.g. api.open-meteo.com).
+dns.setDefaultResultOrder('ipv4first');
 
 const VALENCIA_TZ = 'Europe/Madrid';
 const VALENCIA_LAT = 39.4699;
@@ -37,6 +43,7 @@ const args = process.argv.slice(2);
 const modeArg = args.find((a) => a.startsWith('--mode='))?.split('=')[1] || '';
 const dryRun = args.includes('--dry-run');
 const checkSchedule = args.includes('--check-schedule');
+const forceTest = args.includes('--force-test');
 const stateFileArg = args.find((a) => a.startsWith('--state-file='))?.split('=')[1] || '.push-alert-state.json';
 
 const VALID_MODES = ['weekend', 'weather_alerts', 'morning_brief'];
@@ -198,6 +205,43 @@ async function sendTopicMessage({ projectId, accessToken, topic, title, body, da
 // ---------------------------------------------------------------------------
 // Data fetchers (Open-Meteo, Valencia Events Feed, Local RSS)
 // ---------------------------------------------------------------------------
+function httpsGetJsonIPv4(url, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      {
+        family: 4,
+        timeout: timeoutMs,
+        headers: {
+          'User-Agent': 'MicaletPushBot/1.0 (+https://micalet.app)',
+          Accept: 'application/json',
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const body = Buffer.concat(chunks).toString('utf8');
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+            reject(new Error(`HTTP ${res.statusCode}: ${body.slice(0, 200)}`));
+            return;
+          }
+          try {
+            resolve(JSON.parse(body));
+          } catch (err) {
+            reject(new Error(`Invalid JSON response: ${err.message}`));
+          }
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
+    });
+    req.on('error', reject);
+  });
+}
+
 async function fetchOpenMeteo() {
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${VALENCIA_LAT}&longitude=${VALENCIA_LON}` +
@@ -207,9 +251,19 @@ async function fetchOpenMeteo() {
     `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum` +
     `&forecast_days=5`;
 
-  const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
-  if (!res.ok) throw new Error(`Open-Meteo failed (${res.status})`);
-  return res.json();
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await httpsGetJsonIPv4(url, 15000);
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[WEATHER] Open-Meteo attempt ${attempt}/3 failed: ${err.message}`);
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, attempt * 2000));
+      }
+    }
+  }
+  throw new Error(`Open-Meteo failed after 3 IPv4 attempts: ${lastErr?.message || lastErr}`);
 }
 
 function wmoShortLabel(code, lang) {
@@ -467,6 +521,13 @@ async function buildWeatherAlertMessages() {
     if (maxTemp >= 41) severity = 'severe';
   }
 
+  if (!alertKind && forceTest) {
+    console.log('[WEATHER] --force-test enabled: simulating a heavy_rain alert for live push verification.');
+    alertKind = 'heavy_rain';
+    severity = 'severe';
+    totalRain12h = Math.max(totalRain12h, 30);
+  }
+
   if (!alertKind) {
     console.log(
       `[WEATHER] No alert threshold met (maxRain=${maxHourlyRain.toFixed(1)}mm/h, rain12h=${totalRain12h.toFixed(1)}mm, storm=${hasStorm}, gusts=${Math.round(maxGusts)}km/h, maxTemp=${Math.round(maxTemp)}°C). Skipping.`
@@ -474,9 +535,9 @@ async function buildWeatherAlertMessages() {
     return [];
   }
 
-  // Respect quiet hours (22:00 - 08:59 Madrid) except for severe warnings
+  // Respect quiet hours (22:00 - 08:59 Madrid) except for severe warnings or forced tests
   const isQuietHours = now.hour >= 22 || now.hour < 9;
-  if (isQuietHours && severity !== 'severe') {
+  if (!forceTest && isQuietHours && severity !== 'severe') {
     console.log(`[WEATHER] Alert "${alertKind}" suppressed during quiet hours (${now.hour}:00 CET).`);
     return [];
   }
@@ -485,7 +546,7 @@ async function buildWeatherAlertMessages() {
   const state = readAlertState();
   const lastSentAt = Number(state[alertKind] || 0);
   const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
-  if (!dryRun && Date.now() - lastSentAt < TWELVE_HOURS_MS) {
+  if (!dryRun && !forceTest && Date.now() - lastSentAt < TWELVE_HOURS_MS) {
     console.log(`[WEATHER] Alert "${alertKind}" already sent within the last 12h. Skipping duplicate.`);
     return [];
   }
@@ -553,7 +614,7 @@ async function buildWeatherAlertMessages() {
     },
   };
 
-  if (!dryRun) {
+  if (!dryRun && !forceTest) {
     state[alertKind] = Date.now();
     writeAlertState(state);
   }
