@@ -25,6 +25,11 @@ on:
         required: false
         default: true
         type: boolean
+      force_test_alert:
+        description: 'Force a sample weather alert even when Valencia weather is calm (weather_alerts mode only)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   dispatch-push:
@@ -51,13 +56,17 @@ jobs:
       - name: Determine mode and dispatch push notifications
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          NODE_OPTIONS: --dns-result-order=ipv4first
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            DRY_FLAG=""
+            EXTRA_FLAGS=""
             if [ "${{ inputs.dry_run }}" = "true" ]; then
-              DRY_FLAG="--dry-run"
+              EXTRA_FLAGS="$EXTRA_FLAGS --dry-run"
             fi
-            node scripts/push/send-push.mjs --mode=${{ inputs.mode }} $DRY_FLAG --state-file=.push-alert-state.json
+            if [ "${{ inputs.force_test_alert }}" = "true" ]; then
+              EXTRA_FLAGS="$EXTRA_FLAGS --force-test"
+            fi
+            node scripts/push/send-push.mjs --mode=${{ inputs.mode }} $EXTRA_FLAGS --state-file=.push-alert-state.json
           else
             case "${{ github.event.schedule }}" in
               "30 7,8 * * *")
