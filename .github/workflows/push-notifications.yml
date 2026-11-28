@@ -2,8 +2,8 @@ name: Micalet Push Notifications (FCM Topics)
 
 on:
   schedule:
-    # Morning brief: ~09:30 Europe/Madrid (off-peak :23 fires at 07:23 & 08:23 UTC; --check-schedule + daily dedup pick the exact Madrid window across CET/CEST)
-    - cron: '23 7,8 * * *'
+    # Morning brief: ~08:30 Europe/Madrid (off-peak :23 fires at 06:23 & 07:23 UTC; --check-schedule + daily dedup pick the exact Madrid window across CET/CEST)
+    - cron: '23 6,7 * * *'
     # Weekend digest: Thursday ~18:00 Europe/Madrid (off-peak :07 fires at 16:07 & 17:07 UTC Thu; --check-schedule + daily dedup pick the exact Madrid window)
     - cron: '7 16,17 * * 4'
     # Weather alerts: every 2 hours at off-peak :17 (quiet-hours aware & 12h deduplicated)
@@ -69,7 +69,7 @@ jobs:
             node scripts/push/send-push.mjs --mode=${{ inputs.mode }} $EXTRA_FLAGS --state-file=.push-alert-state.json
           else
             case "${{ github.event.schedule }}" in
-              "23 7,8 * * *")
+              "23 6,7 * * *")
                 node scripts/push/send-push.mjs --mode=morning_brief --check-schedule --state-file=.push-alert-state.json
                 ;;
               "7 16,17 * * 4")
