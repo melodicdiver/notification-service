@@ -36,6 +36,7 @@ const args = process.argv.slice(2);
 const modeArg = args.find((a) => a.startsWith('--mode='))?.split('=')[1] || '';
 const dryRun = args.includes('--dry-run');
 const checkSchedule = args.includes('--check-schedule');
+const dedupDaily = args.includes('--dedup-daily');
 const forceTest = args.includes('--force-test');
 const stateFileArg = args.find((a) => a.startsWith('--state-file='))?.split('=')[1] || '.push-alert-state.json';
 
@@ -2270,6 +2271,14 @@ async function main() {
       `[SCHEDULE] Skipping "${modeArg}" — current Europe/Madrid time is ${now.weekday} ${String(now.hour).padStart(2, '0')}:${String(now.minute).padStart(2, '0')}.`
     );
     return;
+  }
+
+  if (dedupDaily && !dryRun && !forceTest && (modeArg === 'morning_brief' || modeArg === 'weekend')) {
+    const now = getMadridParts();
+    if (state?.lastSentDate?.[modeArg] === now.isoDate) {
+      console.log(`[DEDUP] Skipping "${modeArg}" — already sent today (${now.isoDate}).`);
+      return;
+    }
   }
 
   let messages = [];
