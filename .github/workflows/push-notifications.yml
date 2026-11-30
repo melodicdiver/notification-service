@@ -1,29 +1,29 @@
 name: Micalet Push Notifications (FCM Topics)
+run-name: "Push: ${{ inputs.mode }}${{ (inputs.dry_run == true || inputs.dry_run == 'true') && ' (dry-run)' || '' }}"
 
+# Triggered externally on exact Europe/Madrid schedules via cron-job.org -> GitHub workflow_dispatch API
+# (GitHub's built-in on: schedule drops/delays cron jobs on low-activity repos).
 on:
-  schedule:
-    # Morning brief: ~08:30 Europe/Madrid (off-peak :23 fires at 06:23 & 07:23 UTC; --check-schedule + daily dedup pick the exact Madrid window across CET/CEST)
-    - cron: '23 6,7 * * *'
-    # Weekend digest: Thursday ~18:00 Europe/Madrid (off-peak :07 fires at 16:07 & 17:07 UTC Thu; --check-schedule + daily dedup pick the exact Madrid window)
-    - cron: '7 16,17 * * 4'
-    # Weather alerts: every 2 hours at off-peak :17 (quiet-hours aware & 12h deduplicated)
-    - cron: '17 */2 * * *'
-
   workflow_dispatch:
     inputs:
       mode:
         description: 'Notification mode to send'
         required: true
-        default: 'weekend'
+        default: 'morning_brief'
         type: choice
         options:
+          - morning_brief
           - weekend
           - weather_alerts
-          - morning_brief
       dry_run:
         description: 'Dry run (log payloads without sending to FCM)'
         required: false
-        default: true
+        default: false
+        type: boolean
+      skip_dedup:
+        description: 'Allow sending morning_brief/weekend again even if already sent today'
+        required: false
+        default: false
         type: boolean
       force_test_alert:
         description: 'Force a sample weather alert even when Valencia weather is calm (weather_alerts mode only)'
@@ -53,30 +53,19 @@ jobs:
           restore-keys: |
             push-alert-state-
 
-      - name: Determine mode and dispatch push notifications
+      - name: Dispatch push notifications
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           NODE_OPTIONS: --dns-result-order=ipv4first
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            EXTRA_FLAGS=""
-            if [ "${{ inputs.dry_run }}" = "true" ]; then
-              EXTRA_FLAGS="$EXTRA_FLAGS --dry-run"
-            fi
-            if [ "${{ inputs.force_test_alert }}" = "true" ]; then
-              EXTRA_FLAGS="$EXTRA_FLAGS --force-test"
-            fi
-            node scripts/push/send-push.mjs --mode=${{ inputs.mode }} $EXTRA_FLAGS --state-file=.push-alert-state.json
-          else
-            case "${{ github.event.schedule }}" in
-              "23 6,7 * * *")
-                node scripts/push/send-push.mjs --mode=morning_brief --check-schedule --state-file=.push-alert-state.json
-                ;;
-              "7 16,17 * * 4")
-                node scripts/push/send-push.mjs --mode=weekend --check-schedule --state-file=.push-alert-state.json
-                ;;
-              "17 */2 * * *")
-                node scripts/push/send-push.mjs --mode=weather_alerts --state-file=.push-alert-state.json
-                ;;
-            esac
+          EXTRA_FLAGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --dry-run"
           fi
+          if [ "${{ inputs.skip_dedup }}" != "true" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --dedup-daily"
+          fi
+          if [ "${{ inputs.force_test_alert }}" = "true" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --force-test"
+          fi
+          node scripts/push/send-push.mjs --mode=${{ inputs.mode }} $EXTRA_FLAGS --state-file=.push-alert-state.json
